@@ -18,8 +18,8 @@ real API keys are exported, an accidental run fans out paid calls. The harness:
 
 - **maps** every dependency and its network class (`harness depmap`), and
 - **guards** each run: `harness preflight` fails unless the environment is
-  isolated (no real cloud key, or a local provider on a loopback URL, or an
-  explicit `HARNESS_ALLOW=offline`).
+  Gemini-only — Google Gemini (`GOOGLE_API_KEY`, provider `google`) is the sole
+  sanctioned LLM provider, and any other cloud key is refused.
 
 The harness imports **only the standard library** — it never touches the
 framework's heavy deps and never makes a network call (enforced by
@@ -51,34 +51,31 @@ The framework itself is heavy; install it only when you actually want to run it:
 make setup-framework       # installs vendor/TradingAgents into .venv
 ```
 
-Then keep runs isolated — point at a **local** LLM (e.g. Ollama):
+Then keep runs Gemini-only — set `GOOGLE_API_KEY` and nothing else:
 
 ```bash
 # in .env.local (already the default):
-#   TRADINGAGENTS_LLM_PROVIDER=ollama
-#   TRADINGAGENTS_LLM_BACKEND_URL=http://localhost:11434/v1
-#   OPENAI_API_KEY=            # empty
+#   TRADINGAGENTS_LLM_PROVIDER=google
+#   GOOGLE_API_KEY=<your Gemini key>   # https://aistudio.google.com/apikey
+#   (every other cloud LLM key stays empty)
 
 make preflight && \
   ( set -a; . ./.env.local; set +a; python vendor/TradingAgents/main.py )
 ```
 
-If you deliberately want to use a cloud provider, `preflight` will refuse until
-you set `HARNESS_ALLOW=offline` — a one-line, explicit acknowledgement that you
-accept the spend/egress. This makes "reach a paid API" an opt-in, not an
-accident.
+If any non-Gemini cloud key is exported, `preflight` refuses — you must unset it
+first. This makes "reach a non-Gemini provider" impossible by accident.
 
 ## 4. Safe-mode policy (what `preflight` checks)
 
-An environment is **SAFE** iff any of:
+An environment is **SAFE** iff BOTH:
 
-1. no real cloud LLM key is set (placeholders like `""`, `changeme`, `sk-...`
-   don't count); or
-2. `TRADINGAGENTS_LLM_PROVIDER` is `ollama`/`openai_compatible` **and**
-   `TRADINGAGENTS_LLM_BACKEND_URL` is a loopback host; or
-3. `HARNESS_ALLOW=offline` is set.
+1. no non-Gemini cloud LLM key is set (placeholders like `""`, `changeme`,
+   `sk-...` don't count); AND
+2. `TRADINGAGENTS_LLM_PROVIDER` is unset or `google`.
 
-Otherwise it is **UNSAFE** and `preflight` exits non-zero.
+`GOOGLE_API_KEY` is the one sanctioned key (and is required to actually run).
+Otherwise the environment is **UNSAFE** and `preflight` exits non-zero.
 
 ## 5. Dependency map
 

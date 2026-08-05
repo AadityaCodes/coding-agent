@@ -30,10 +30,12 @@ but:
 - **R3 — Non-reproducibility / unattended spend:** an accidental `main.py` run
   fans out many LLM calls.
 
-"Safe isolated local execution" therefore means: **offline-by-default**, with a
+"Safe isolated local execution" therefore means: **Gemini-only**, with a
 code-enforced preflight guard that refuses to run unless the environment is in
-a declared safe mode (no real cloud keys active, or an explicit local endpoint
-such as Ollama/LM-Studio), plus a complete dependency map.
+the declared safe mode — the **only** sanctioned LLM provider is Google Gemini
+(`GOOGLE_API_KEY`, provider `google`). Any other cloud LLM key present is
+treated as unintended egress/spend and fails preflight — plus a complete
+dependency map.
 
 ## 3. Scope
 
@@ -69,12 +71,12 @@ such as Ollama/LM-Studio), plus a complete dependency map.
   `pyproject.toml` and lists every runtime + dev + optional dependency, each
   classified by network behavior. A test asserts the set of declared runtime
   deps matches the vendored `pyproject.toml`.
-- **AC3 — Safety guard blocks unsafe:** With a real cloud key set (e.g.
-  `OPENAI_API_KEY=sk-...`) and no local-mode acknowledgement, `SafetyGuard`
-  raises `SafetyError`. A test asserts this.
-- **AC4 — Safety guard allows offline:** With no cloud keys and a local
-  provider (Ollama / `openai_compatible` + localhost URL), or with
-  `HARNESS_ALLOW=offline`, the guard passes. A test asserts this.
+- **AC3 — Safety guard blocks non-Gemini:** With a non-Gemini cloud key set
+  (e.g. `OPENAI_API_KEY=sk-...`), or with a non-`google` LLM provider,
+  `SafetyGuard` raises `SafetyError`. A test asserts this.
+- **AC4 — Safety guard allows Gemini-only:** With Google as the only cloud key
+  (`GOOGLE_API_KEY` set, provider unset or `google`), or with no cloud keys at
+  all, the guard passes. A test asserts this.
 - **AC5 — Preflight CLI:** `python -m harness preflight` exits non-zero in an
   unsafe env and zero in a safe env; `--json` emits parseable JSON. Tests
   assert both exit codes.
@@ -95,6 +97,9 @@ such as Ollama/LM-Studio), plus a complete dependency map.
 
 - **D1 — Interpretation:** Vendor the real OSS repo (TradingAgents) and build a
   local isolation/dependency-mapping harness around it. *(operator-specified)*
-- **D2 — Safety:** Hard refuse-by-default; unsafe (real-cloud-key) runs raise
-  `SafetyError`; offline/local modes pass.
+- **D2 — Safety (revised 2026-08-05, operator-directed):** Gemini-only. The
+  single sanctioned provider is Google Gemini (`GOOGLE_API_KEY`, provider
+  `google`). Any non-Gemini cloud key, or a non-`google` provider, raises
+  `SafetyError`. The prior Ollama/`openai_compatible` local-endpoint and
+  `HARNESS_ALLOW=offline` allowances are removed.
 - **D3 — Tooling:** pytest + ruff + mypy via a Makefile.

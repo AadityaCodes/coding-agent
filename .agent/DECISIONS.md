@@ -35,10 +35,9 @@ class SafetyError(RuntimeError): ...
 
 @dataclass(frozen=True)
 class EnvSnapshot:
-    cloud_keys_present: tuple[str, ...]   # names of real cloud LLM keys set
-    llm_provider: str | None              # TRADINGAGENTS_LLM_PROVIDER
-    backend_url: str | None               # TRADINGAGENTS_LLM_BACKEND_URL
-    allow: str | None                     # HARNESS_ALLOW (e.g. "offline")
+    disallowed_keys_present: tuple[str, ...]  # non-Gemini cloud LLM keys set
+    gemini_key_present: bool                  # GOOGLE_API_KEY set (sanctioned)
+    llm_provider: str | None                  # TRADINGAGENTS_LLM_PROVIDER
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> "EnvSnapshot": ...
@@ -49,15 +48,16 @@ class SafetyGuard:
     def assert_safe(self) -> None:         # raises SafetyError if violations
 ```
 
-**Safe-mode rule:** an env is SAFE iff any of:
-- no real cloud LLM key is present (`cloud_keys_present == ()`); OR
-- provider is local (`ollama` / `openai_compatible`) with a localhost backend
-  URL; OR
-- `HARNESS_ALLOW=offline` is set (explicit operator acknowledgement).
-Otherwise UNSAFE → `SafetyError`.
+**Safe-mode rule (Gemini-only, revised 2026-08-05):** an env is SAFE iff BOTH:
+- no non-Gemini cloud LLM key is present (`disallowed_keys_present == ()`); AND
+- `llm_provider` is unset or `google`.
+Otherwise UNSAFE → `SafetyError`. `GOOGLE_API_KEY` is the one sanctioned key
+(permitted, and required to actually run); its absence does not make an env
+*unsafe*.
 
-A "real cloud key" = env var in `CLOUD_LLM_KEYS` whose value is non-empty and
-not an obvious placeholder (`""`, `changeme`, `sk-...`, `your-key`).
+A "real key" = env var whose value is non-empty and not an obvious placeholder
+(`""`, `changeme`, `sk-...`, `your-key`). `DISALLOWED_LLM_KEYS` = `CLOUD_LLM_KEYS`
+minus `GOOGLE_API_KEY`.
 
 ### `harness.depmap`
 ```python
@@ -126,15 +126,17 @@ def load_dependency_map(pyproject_path: Path) -> list[Dependency]: ...
 
 ## 4. Cloud LLM key inventory (from `.env.example`)
 
-Treated as "real cloud keys" (trigger UNSAFE unless a local mode is declared):
-`OPENAI_API_KEY, GOOGLE_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY,
-DEEPSEEK_API_KEY, DASHSCOPE_API_KEY, DASHSCOPE_CN_API_KEY, ZHIPU_API_KEY,
-ZHIPU_CN_API_KEY, MINIMAX_API_KEY, MINIMAX_CN_API_KEY, OPENROUTER_API_KEY,
-MISTRAL_API_KEY, MOONSHOT_API_KEY, GROQ_API_KEY, NVIDIA_API_KEY,
-AWS_BEARER_TOKEN_BEDROCK`.
+**Sanctioned (Gemini-only):** `GOOGLE_API_KEY` with provider `google`. This is
+the only permitted LLM credential.
 
-Not treated as a cloud spend risk on their own: `FRED_API_KEY` (free),
-`OPENAI_COMPATIBLE_API_KEY` (local endpoints), `OLLAMA_BASE_URL` (local).
+**Disallowed** (a real value triggers UNSAFE) — every other cloud LLM key:
+`OPENAI_API_KEY, ANTHROPIC_API_KEY, XAI_API_KEY, DEEPSEEK_API_KEY,
+DASHSCOPE_API_KEY, DASHSCOPE_CN_API_KEY, ZHIPU_API_KEY, ZHIPU_CN_API_KEY,
+MINIMAX_API_KEY, MINIMAX_CN_API_KEY, OPENROUTER_API_KEY, MISTRAL_API_KEY,
+MOONSHOT_API_KEY, GROQ_API_KEY, NVIDIA_API_KEY, AWS_BEARER_TOKEN_BEDROCK`.
+
+Not cloud LLM keys, so ignored by the guard: `FRED_API_KEY` (free data),
+`OPENAI_COMPATIBLE_API_KEY`, `OLLAMA_BASE_URL`.
 
 ## 5. Testing Strategy
 

@@ -32,12 +32,15 @@ PLACEHOLDER_VALUES: frozenset[str] = frozenset(
     {"", "changeme", "your-key", "your_key", "sk-...", "xxx", "none", "todo"}
 )
 
-# LLM providers that run locally (no third-party spend/egress) when pointed at a
-# loopback backend URL.
-LOCAL_PROVIDERS: frozenset[str] = frozenset({"ollama", "openai_compatible"})
+# The ONLY sanctioned LLM provider for isolated local runs: Google Gemini.
+GEMINI_KEY: str = "GOOGLE_API_KEY"
+GEMINI_PROVIDER: str = "google"
 
-# Hostnames considered loopback / local-only.
-LOCAL_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+# Cloud LLM keys that are NOT the sanctioned Gemini key. A real value in any of
+# these fails preflight (unintended egress/spend to a non-Gemini provider).
+DISALLOWED_LLM_KEYS: tuple[str, ...] = tuple(
+    k for k in CLOUD_LLM_KEYS if k != GEMINI_KEY
+)
 
 # Network classification for known packages. Anything unlisted defaults to
 # "local". Used by depmap to annotate each dependency.

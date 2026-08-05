@@ -1,23 +1,23 @@
-"""Refuse-by-default safety guard for local, isolated TradingAgents runs.
+"""Gemini-only safety guard for isolated local TradingAgents runs.
 
-An environment is SAFE to run the framework locally iff any of:
-  * no real cloud LLM key is present; OR
-  * the LLM provider is local (ollama / openai_compatible) pointed at a
-    loopback backend URL; OR
-  * ``HARNESS_ALLOW=offline`` is set (explicit operator acknowledgement).
+The single sanctioned LLM provider is **Google Gemini**. An environment is SAFE
+to run the framework locally iff BOTH:
+  * no non-Gemini cloud LLM key is present (real value); AND
+  * the configured LLM provider is unset or ``google``.
 
-Otherwise the guard raises :class:`SafetyError`.
+Otherwise the guard raises :class:`SafetyError`. Presence of ``GOOGLE_API_KEY``
+is permitted (it is the sanctioned key) — and required to actually run, though
+its absence does not by itself make the environment *unsafe* to isolate.
 """
 from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from urllib.parse import urlparse
 
 from harness.constants import (
-    CLOUD_LLM_KEYS,
-    LOCAL_HOSTS,
-    LOCAL_PROVIDERS,
+    DISALLOWED_LLM_KEYS,
+    GEMINI_KEY,
+    GEMINI_PROVIDER,
     PLACEHOLDER_VALUES,
 )
 
@@ -30,38 +30,29 @@ def _is_real_key(value: str) -> bool:
     return value.strip().lower() not in PLACEHOLDER_VALUES and value.strip() != ""
 
 
-def _is_local_url(url: str | None) -> bool:
-    if not url:
-        return False
-    host = urlparse(url).hostname
-    return host in LOCAL_HOSTS
-
-
 @dataclass(frozen=True)
 class EnvSnapshot:
     """Immutable view of the trust-relevant parts of an environment."""
 
-    cloud_keys_present: tuple[str, ...]
+    disallowed_keys_present: tuple[str, ...]
+    gemini_key_present: bool
     llm_provider: str | None
-    backend_url: str | None
-    allow: str | None
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> EnvSnapshot:
-        present = tuple(
-            k for k in CLOUD_LLM_KEYS if _is_real_key(environ.get(k, ""))
+        disallowed = tuple(
+            k for k in DISALLOWED_LLM_KEYS if _is_real_key(environ.get(k, ""))
         )
         provider = environ.get("TRADINGAGENTS_LLM_PROVIDER") or None
         return cls(
-            cloud_keys_present=present,
+            disallowed_keys_present=disallowed,
+            gemini_key_present=_is_real_key(environ.get(GEMINI_KEY, "")),
             llm_provider=provider.lower() if provider else None,
-            backend_url=environ.get("TRADINGAGENTS_LLM_BACKEND_URL") or None,
-            allow=(environ.get("HARNESS_ALLOW") or None),
         )
 
 
 class SafetyGuard:
-    """Evaluates an :class:`EnvSnapshot` against the safe-mode policy."""
+    """Evaluates an :class:`EnvSnapshot` against the Gemini-only policy."""
 
     def __init__(self, env: EnvSnapshot) -> None:
         self._env = env
@@ -69,24 +60,19 @@ class SafetyGuard:
     def evaluate(self) -> list[str]:
         """Return a list of human-readable violations (empty == safe)."""
         env = self._env
-        if not env.cloud_keys_present:
-            return []
-        # Real cloud keys are present — only an explicit local/offline mode saves it.
-        if env.allow == "offline":
-            return []
-        if env.llm_provider in LOCAL_PROVIDERS and _is_local_url(env.backend_url):
-            return []
-        keys = ", ".join(env.cloud_keys_present)
-        reasons = [
-            f"real cloud LLM key(s) active ({keys}) with no local/offline mode "
-            "declared — runs would reach paid third-party APIs"
-        ]
-        if env.llm_provider in LOCAL_PROVIDERS and not _is_local_url(env.backend_url):
-            reasons.append(
-                f"provider {env.llm_provider!r} set but backend URL "
-                f"{env.backend_url!r} is not loopback"
+        violations: list[str] = []
+        if env.disallowed_keys_present:
+            keys = ", ".join(env.disallowed_keys_present)
+            violations.append(
+                f"non-Gemini cloud LLM key(s) active ({keys}) — only "
+                f"{GEMINI_KEY} (Google Gemini) is sanctioned for isolated runs"
             )
-        return reasons
+        if env.llm_provider is not None and env.llm_provider != GEMINI_PROVIDER:
+            violations.append(
+                f"LLM provider is {env.llm_provider!r} — must be "
+                f"{GEMINI_PROVIDER!r} (Gemini-only)"
+            )
+        return violations
 
     def assert_safe(self) -> None:
         violations = self.evaluate()
@@ -94,7 +80,7 @@ class SafetyGuard:
             raise SafetyError(
                 "unsafe environment for isolated local execution:\n  - "
                 + "\n  - ".join(violations)
-                + "\nRemedy: unset the cloud key(s), point at a local provider "
-                "(ollama / openai_compatible + http://localhost...), or set "
-                "HARNESS_ALLOW=offline to acknowledge."
+                + f"\nRemedy: unset every non-Gemini cloud key, set "
+                f"TRADINGAGENTS_LLM_PROVIDER={GEMINI_PROVIDER}, and provide "
+                f"{GEMINI_KEY}."
             )

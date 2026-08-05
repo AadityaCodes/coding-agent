@@ -1,4 +1,4 @@
-"""Slice 2 — safety guard (AC3, AC4)."""
+"""Slice 2 (revised) — Gemini-only safety guard (AC3, AC4)."""
 from __future__ import annotations
 
 import pytest
@@ -10,31 +10,49 @@ def _guard(**env: str) -> SafetyGuard:
     return SafetyGuard(EnvSnapshot.from_env(env))
 
 
-def test_real_cloud_key_is_unsafe() -> None:
+def test_non_gemini_cloud_key_is_unsafe() -> None:
     guard = _guard(OPENAI_API_KEY="sk-live-abc123realkey")
-    assert guard.evaluate()  # non-empty violations
+    assert guard.evaluate()
     with pytest.raises(SafetyError):
         guard.assert_safe()
+
+
+def test_gemini_key_is_safe() -> None:
+    guard = _guard(GOOGLE_API_KEY="AIzaSyRealGeminiKey123")
+    assert guard.evaluate() == []
+    guard.assert_safe()
+
+
+def test_gemini_key_with_google_provider_is_safe() -> None:
+    guard = _guard(
+        GOOGLE_API_KEY="AIzaSyRealGeminiKey123",
+        TRADINGAGENTS_LLM_PROVIDER="google",
+    )
+    guard.assert_safe()
 
 
 def test_no_keys_is_safe() -> None:
     guard = _guard()
     assert guard.evaluate() == []
-    guard.assert_safe()  # no raise
+    guard.assert_safe()
 
 
-def test_local_provider_localhost_is_safe() -> None:
+def test_non_google_provider_is_unsafe() -> None:
     guard = _guard(
-        OPENAI_API_KEY="sk-somekeyeventhoughlocal",
-        TRADINGAGENTS_LLM_PROVIDER="ollama",
-        TRADINGAGENTS_LLM_BACKEND_URL="http://localhost:11434/v1",
+        GOOGLE_API_KEY="AIzaSyRealGeminiKey123",
+        TRADINGAGENTS_LLM_PROVIDER="openai",
     )
-    guard.assert_safe()
+    with pytest.raises(SafetyError):
+        guard.assert_safe()
 
 
-def test_explicit_offline_ack_is_safe() -> None:
-    guard = _guard(ANTHROPIC_API_KEY="sk-ant-realkey123", HARNESS_ALLOW="offline")
-    guard.assert_safe()
+def test_gemini_plus_other_cloud_key_is_unsafe() -> None:
+    guard = _guard(
+        GOOGLE_API_KEY="AIzaSyRealGeminiKey123",
+        ANTHROPIC_API_KEY="sk-ant-realkey123",
+    )
+    with pytest.raises(SafetyError):
+        guard.assert_safe()
 
 
 def test_placeholder_key_is_ignored() -> None:
@@ -43,20 +61,16 @@ def test_placeholder_key_is_ignored() -> None:
         assert guard.evaluate() == [], f"{placeholder!r} should not count"
 
 
-def test_non_localhost_backend_with_key_is_unsafe() -> None:
-    guard = _guard(
-        GROQ_API_KEY="gsk-realremotekey",
-        TRADINGAGENTS_LLM_PROVIDER="openai_compatible",
-        TRADINGAGENTS_LLM_BACKEND_URL="https://api.groq.com/openai/v1",
-    )
-    with pytest.raises(SafetyError):
-        guard.assert_safe()
-
-
-def test_snapshot_lists_present_cloud_keys() -> None:
+def test_snapshot_separates_gemini_from_disallowed() -> None:
     snap = EnvSnapshot.from_env(
-        {"OPENAI_API_KEY": "sk-real1", "FRED_API_KEY": "freekey"}
+        {
+            "GOOGLE_API_KEY": "AIzaSyReal",
+            "OPENAI_API_KEY": "sk-real1",
+            "FRED_API_KEY": "freekey",
+        }
     )
-    assert "OPENAI_API_KEY" in snap.cloud_keys_present
-    # FRED is not a cloud spend key
-    assert "FRED_API_KEY" not in snap.cloud_keys_present
+    assert snap.gemini_key_present is True
+    assert "OPENAI_API_KEY" in snap.disallowed_keys_present
+    # Gemini is the sanctioned key; FRED is not a cloud LLM spend key.
+    assert "GOOGLE_API_KEY" not in snap.disallowed_keys_present
+    assert "FRED_API_KEY" not in snap.disallowed_keys_present
